@@ -39,12 +39,14 @@ class IssueRepository(
                 when (item.syncState) {
                     SyncState.PENDING_CREATE -> {
                         val saved = api.create(item.toDto())
-                        dao.upsert(item.copy(remoteId = saved.id, syncState = SyncState.SYNCED,
+                        val assigned = saved.id
+                            ?: throw IllegalStateException("server accepted ${item.localId} without returning an id")
+                        link(item.copy(remoteId = assigned, syncState = SyncState.SYNCED,
                             syncAttempts = 0, lastSyncError = null))
                     }
                     SyncState.PENDING_UPDATE -> {
                         api.update(item.remoteId!!, item.toDto())
-                        dao.upsert(item.copy(syncState = SyncState.SYNCED, syncAttempts = 0, lastSyncError = null))
+                        link(item.copy(syncState = SyncState.SYNCED, syncAttempts = 0, lastSyncError = null))
                     }
                     SyncState.PENDING_DELETE -> {
                         val r = api.delete(item.remoteId!!)
@@ -66,8 +68,17 @@ class IssueRepository(
         for (dto in api.list()) {
             val local = dto.id?.let { dao.getByRemoteId(it) }
             if (local == null || dto.updatedAt > local.updatedAt)          // last write wins
-                dao.upsert(dto.toEntity(local?.localId ?: dto.clientId))
+                link(dto.toEntity(local?.localId ?: dto.clientId))
         }
+    }
+
+    /**
+     * The single place a remoteId is written. Releasing the id from any other row first
+     * stops the REPLACE upsert from deleting that row when a server reuses an id.
+     */
+    private suspend fun link(issue: Issue) {
+        issue.remoteId?.let { dao.detachRemoteId(it, keepLocalId = issue.localId) }
+        dao.upsert(issue)
     }
 }
 
