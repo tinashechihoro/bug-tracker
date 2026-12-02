@@ -23,6 +23,17 @@ interface IssueDao {
     @Query("DELETE FROM issues WHERE localId = :id")
     suspend fun hardDelete(id: String)
 
+    /**
+     * Releases [remoteId] from every row except [keepLocalId].
+     *
+     * remoteId carries a unique index, and upsert uses OnConflictStrategy.REPLACE,
+     * so assigning an id that another row already holds makes SQLite DELETE that row.
+     * Detaching first keeps the row and its contents, and re-queues it for upload.
+     */
+    @Query("UPDATE issues SET remoteId = NULL, syncState = 'PENDING_CREATE' " +
+            "WHERE remoteId = :remoteId AND localId != :keepLocalId")
+    suspend fun detachRemoteId(remoteId: Long, keepLocalId: String)
+
     @Query("SELECT * FROM issues WHERE syncState != 'SYNCED'")
     suspend fun pending(): List<Issue>                        // the outbox for sync
 }

@@ -35,7 +35,20 @@ private class FakeDao : IssueDao {
         rows.values.firstOrNull { it.remoteId == remoteId }
 
     override suspend fun upsert(issue: Issue) {
+        // Mirror SQLite: REPLACE against the unique remoteId index DELETES the row that holds it.
+        issue.remoteId?.let { rid ->
+            rows.entries.removeIf { it.value.remoteId == rid && it.key != issue.localId }
+        }
         rows[issue.localId] = issue
+        publish()
+    }
+
+    override suspend fun detachRemoteId(remoteId: Long, keepLocalId: String) {
+        for ((k, v) in rows.toMap()) {
+            if (v.remoteId == remoteId && k != keepLocalId) {
+                rows[k] = v.copy(remoteId = null, syncState = SyncState.PENDING_CREATE)
+            }
+        }
         publish()
     }
 
@@ -144,6 +157,40 @@ class SyncRetryTest {
         assertTrue(repo.sync())
         assertEquals(SyncState.SYNCED, dao.all().single().syncState)
         assertEquals("Export button misaligned on tablets", dao.all().single().title)
+    }
+
+    /**
+     * Regression test for the v1.1 hotfix.
+     *
+     * Observed on the emulator: a ticket vanished from the list after a sync.
+     * The server handed a new ticket an id that an older ticket already held, and the
+     * REPLACE upsert deleted the older row to satisfy the unique index on remoteId.
+     */
+    @Test
+    fun `a reused server id must not delete the ticket that already holds it`() = runTest {
+        val dao = FakeDao()
+        val api = FlakyApi(failures = 0)
+        val repo = IssueRepository(dao, api) { }
+
+        // An older ticket already linked to server id 101.
+        dao.upsert(
+            Issue(
+                title = "Login crashes on double tap",
+                description = "Tapping Sign in twice quickly closes the app",
+                remoteId = 101L,
+                syncState = SyncState.SYNCED
+            )
+        )
+
+        // A fresh ticket, which this server will also assign id 101.
+        repo.create("Export to CSV drops the last row", "Only 49 of 50 rows", Priority.HIGH)
+        assertTrue(repo.sync())
+
+        assertEquals(2, dao.all().size)                       // nothing was destroyed
+        val older = dao.all().single { it.title.startsWith("Login") }
+        assertEquals("Tapping Sign in twice quickly closes the app", older.description)
+        assertNull(older.remoteId)                            // the stale link was released
+        assertEquals(SyncState.PENDING_CREATE, older.syncState)  // and it is queued for re-upload
     }
 
     @Test
