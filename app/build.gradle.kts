@@ -21,7 +21,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.testLogging { events("passed", "failed", "skipped") } }
+    }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
