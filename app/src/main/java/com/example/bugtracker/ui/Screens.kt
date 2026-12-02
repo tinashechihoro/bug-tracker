@@ -120,7 +120,12 @@ fun IssueFormScreen(vm: IssueFormViewModel, onDone: () -> Unit) {
     val description by vm.description.collectAsStateWithLifecycle()
     val priority by vm.priority.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state) { if (state is SubmitState.SavedLocally) onDone() }
+    LaunchedEffect(state) {
+        if (state is SubmitState.SavedLocally) {
+            vm.onSavedHandled()      // one-shot event: consume it or the next visit self-closes
+            onDone()
+        }
+    }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("New issue") },
